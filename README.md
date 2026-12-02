@@ -223,3 +223,7 @@ Las responsabilidades individuales se documentarán en `CONTRIBUCIONES.md` y deb
 ## Integridad académica
 
 El proyecto seguirá las normas de atribución de librerías, datasets y recursos externos. Se documentará el uso de asistentes de inteligencia artificial y cada integrante deberá comprender, explicar y modificar sus aportes.
+
+## Proyecto final: agente IA
+
+Consulta [instalación, arquitectura, pruebas y defensa](docs/AGENTE_IA.md).
