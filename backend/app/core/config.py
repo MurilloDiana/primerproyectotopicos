@@ -7,7 +7,7 @@ MODELS_DIR = PROJECT_ROOT / "models"
 
 # Modelo final Si todavia no esta en el
 # repositorio, se usa el modelo anterior para no dejar la API sin modelo.
-_FINAL_MODEL = MODELS_DIR / "models" / "pipeline.joblib"
+_FINAL_MODEL = MODELS_DIR / "final" / "pipeline.joblib"
 _LEGACY_MODEL = MODELS_DIR / "pipeline.joblib"
 
 if _FINAL_MODEL.exists():
