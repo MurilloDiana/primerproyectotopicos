@@ -1,6 +1,8 @@
 """Router + Tool Use + Prompt Chaining. Maximo: 2 llamadas LLM y 1 prediccion."""
 import json
 import logging
+from time import perf_counter
+from datetime import datetime, timezone
 from uuid import uuid4
 from pydantic import ValidationError
 from app.schemas.agent import AgentRequest, AgentResponse, Decision
@@ -28,13 +30,16 @@ def run_agent(request: AgentRequest, llm=None) -> AgentResponse:
     llm = llm if llm is not None else ChatModel()
     run_id = str(uuid4())
     trace = []
+    started = perf_counter()
+    completed = set()
     route = None
     prediction = None
     metrics = {'llm_calls': 0, 'prediction_calls': 0}
     patterns = set()
 
     def record(step, **fields):
-        event = {'step': step, **fields}
+        event = {'step': step, 'timestamp': datetime.now(timezone.utc).isoformat(),
+                 'elapsed_ms': round((perf_counter() - started) * 1000, 2), **fields}
         trace.append(event)
         logger.info('agent_run %s %s', run_id, json.dumps(event, ensure_ascii=False))
 
@@ -43,11 +48,20 @@ def run_agent(request: AgentRequest, llm=None) -> AgentResponse:
         pattern = 'router_specialist' if phase == 'router' else 'prompt_chaining'
         patterns.add(pattern)
         record('llm_call', phase=phase, pattern=pattern)
-        return llm.complete(*args, **kwargs)
+        begin = perf_counter()
+        try:
+            answer = llm.complete(*args, **kwargs)
+        except LLMError:
+            record('llm_result', phase=phase, pattern=pattern, outcome='failed', duration_ms=round((perf_counter()-begin)*1000, 2))
+            raise
+        record('llm_result', phase=phase, pattern=pattern, outcome='ok', duration_ms=round((perf_counter()-begin)*1000, 2))
+        if phase == 'specialist':
+            completed.add(pattern)
+        return answer
 
     def finish(status, message):
-        record('patterns', executed=sorted(patterns))
-        record('metrics', **metrics)
+        record('patterns', executed=sorted(patterns), completed=sorted(completed))
+        record('metrics', **metrics, duration_ms=round((perf_counter()-started)*1000, 2))
         record('finish', status=status)
         return AgentResponse(run_id=run_id, route=route, status=status, message=message,
                              prediction=prediction, trace=trace)
@@ -63,7 +77,8 @@ def run_agent(request: AgentRequest, llm=None) -> AgentResponse:
         return finish('llm_error', exc.public_message)
     route = decision.route
     patterns.add('router_specialist')
-    record('route', selected=route)
+    completed.add('router_specialist')
+    record('route', selected=route, pattern='router_specialist')
     if route == 'out_of_scope':
         return finish('out_of_scope', 'Solo puedo ayudar con el análisis de reseñas de productos.')
     if route == 'clarify':
@@ -78,12 +93,14 @@ def run_agent(request: AgentRequest, llm=None) -> AgentResponse:
         patterns.add('tool_use')
         metrics['prediction_calls'] += 1
         record('tool_call', name='predict_review', pattern='tool_use', review_length=len(review))
+        begin = perf_counter()
         try:
             prediction = predict_review(review)
         except Exception as exc:
-            record('error', phase='prediction', error=type(exc).__name__)
+            record('error', phase='prediction', pattern='tool_use', error=type(exc).__name__, duration_ms=round((perf_counter()-begin)*1000, 2))
             return finish('prediction_error', 'El servicio de predicción no está disponible. No se generó una puntuación.')
-        record('tool_result', name='predict_review', result=prediction.model_dump(mode='json'))
+        completed.add('tool_use')
+        record('tool_result', name='predict_review', pattern='tool_use', duration_ms=round((perf_counter()-begin)*1000, 2), result=prediction.model_dump(mode='json'))
     try:
         answer = call_llm('specialist', SPECIALIST, json.dumps({'route': route, 'message': request.message,
             'review': review, 'prediction': prediction.model_dump(mode='json') if prediction else None},

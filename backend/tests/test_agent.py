@@ -42,7 +42,10 @@ def test_valid_prediction(predictor):
     patterns = next(e['executed'] for e in result.trace if e['step'] == 'patterns')
     metrics = next(e for e in result.trace if e['step'] == 'metrics')
     assert patterns == ['prompt_chaining', 'router_specialist', 'tool_use']
-    assert metrics == {'step': 'metrics', 'llm_calls': 2, 'prediction_calls': 1}
+    assert metrics['llm_calls'] == 2 and metrics['prediction_calls'] == 1
+    assert metrics['duration_ms'] >= 0
+    assert all('timestamp' in e and e['elapsed_ms'] >= 0 for e in result.trace)
+    assert next(e['completed'] for e in result.trace if e['step'] == 'patterns') == patterns
     evidence(result)
 
 

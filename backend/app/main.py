@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import logging
 import os
+from app.core.agent_logging import configure_agent_logging
 from fastapi import FastAPI
 from app.routers.health import router as health_router
 from app.routers.preprocess import router as preprocess_router
@@ -13,6 +14,7 @@ logging.basicConfig(
     level=os.getenv("AGENT_LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
+configure_agent_logging()
 API_V1_PREFIX = "/api/v1"
 
 @asynccontextmanager
