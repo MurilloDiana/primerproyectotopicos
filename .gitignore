@@ -20,6 +20,7 @@ __pycache__/
 # Archivos locales
 .env
 *.log
+artifacts/agent-evidence/
 .ipynb_checkpoints/
 
 # Frontend

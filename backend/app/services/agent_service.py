@@ -30,25 +30,36 @@ def run_agent(request: AgentRequest, llm=None) -> AgentResponse:
     trace = []
     route = None
     prediction = None
+    metrics = {'llm_calls': 0, 'prediction_calls': 0}
+    patterns = set()
 
     def record(step, **fields):
         event = {'step': step, **fields}
         trace.append(event)
         logger.info('agent_run %s %s', run_id, json.dumps(event, ensure_ascii=False))
 
+    def call_llm(phase, *args, **kwargs):
+        metrics['llm_calls'] += 1
+        pattern = 'router_specialist' if phase == 'router' else 'prompt_chaining'
+        patterns.add(pattern)
+        record('llm_call', phase=phase, pattern=pattern)
+        return llm.complete(*args, **kwargs)
+
     def finish(status, message):
+        record('patterns', executed=sorted(patterns))
+        record('metrics', **metrics)
         record('finish', status=status)
         return AgentResponse(run_id=run_id, route=route, status=status, message=message,
                              prediction=prediction, trace=trace)
 
     record('start', message_length=len(request.message), has_review=request.review is not None)
     try:
-        record('llm_call', phase='router')
-        decision = Decision.model_validate_json(llm.complete(ROUTER, request.model_dump_json(), json_mode=True))
+        decision = Decision.model_validate_json(call_llm('router', ROUTER, request.model_dump_json(), json_mode=True))
     except (LLMError, ValidationError) as exc:
         record('error', phase='router', error=type(exc).__name__)
         return finish('llm_error', 'El asistente no pudo interpretar la solicitud. Intenta nuevamente.')
     route = decision.route
+    patterns.add('router_specialist')
     record('route', selected=route)
     if route == 'out_of_scope':
         return finish('out_of_scope', 'Solo puedo ayudar con el análisis de reseñas de productos.')
@@ -61,7 +72,9 @@ def run_agent(request: AgentRequest, llm=None) -> AgentResponse:
         if not review or (request.review is None and review not in request.message):
             record('validation', result='missing_or_non_verbatim_review')
             return finish('needs_input', 'Pega el texto exacto de la reseña que deseas analizar.')
-        record('tool_call', name='predict_review', review_length=len(review))
+        patterns.add('tool_use')
+        metrics['prediction_calls'] += 1
+        record('tool_call', name='predict_review', pattern='tool_use', review_length=len(review))
         try:
             prediction = predict_review(review)
         except Exception as exc:
@@ -69,8 +82,7 @@ def run_agent(request: AgentRequest, llm=None) -> AgentResponse:
             return finish('prediction_error', 'El servicio de predicción no está disponible. No se generó una puntuación.')
         record('tool_result', name='predict_review', result=prediction.model_dump(mode='json'))
     try:
-        record('llm_call', phase='specialist')
-        answer = llm.complete(SPECIALIST, json.dumps({'route': route, 'message': request.message,
+        answer = call_llm('specialist', SPECIALIST, json.dumps({'route': route, 'message': request.message,
             'review': review, 'prediction': prediction.model_dump(mode='json') if prediction else None},
             ensure_ascii=False))
     except LLMError as exc:

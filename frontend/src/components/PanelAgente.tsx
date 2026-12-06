@@ -17,6 +17,22 @@ export default function PanelAgente() {
   const [result, setResult] = useState<AgentResponse | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const examples = [
+    { label: 'Analizar reseña', message: 'Analiza esta reseña y recomienda una acción de atención al cliente.', review: 'El producto llegó roto y no funciona.' },
+    { label: 'Consultar concepto', message: '¿Qué significa la confianza del clasificador?', review: '' },
+    { label: 'Pedir aclaración', message: 'Quiero analizar una reseña.', review: '' },
+  ]
+
+  function exportEvidence() {
+    if (!result) return
+    const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), request: { message, review: review || null }, response: result }, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `agent-evidence-${result.run_id}.json`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -43,6 +59,10 @@ export default function PanelAgente() {
     <div className="card-body p-4">
       <h2 id="agent-title" className="h5">Agente IA de reseñas</h2>
       <p className="text-secondary">Solicita un análisis o pregunta por el funcionamiento del clasificador.</p>
+      <div className="d-flex flex-wrap gap-2 mb-3" aria-label="Ejemplos para la demostración">
+        {examples.map(example => <button key={example.label} type="button" className="btn btn-outline-secondary btn-sm" disabled={busy}
+          onClick={() => { setMessage(example.message); setReview(example.review); setResult(null); setError('') }}>{example.label}</button>)}
+      </div>
       <form onSubmit={submit}>
         <label htmlFor="agent-message" className="form-label">Solicitud</label>
         <textarea id="agent-message" className="form-control mb-3" rows={3} required maxLength={5000}
@@ -68,6 +88,7 @@ export default function PanelAgente() {
             <p className="small text-break">ID: {result.run_id}</p>
             <pre className="small overflow-auto bg-light p-2">{JSON.stringify(result.trace, null, 2)}</pre>
           </details>
+          <button type="button" className="btn btn-outline-primary btn-sm mt-2" onClick={exportEvidence}>Exportar evidencia JSON</button>
         </div>}
       </div>
     </div>

@@ -39,6 +39,10 @@ def test_valid_prediction(predictor):
     assert predictor == [text] and len(llm.calls) == 2
     assert llm.calls[1]['prediction']['prediction']['stars'] == 1
     assert any(e['step'] == 'tool_result' for e in result.trace)
+    patterns = next(e['executed'] for e in result.trace if e['step'] == 'patterns')
+    metrics = next(e for e in result.trace if e['step'] == 'metrics')
+    assert patterns == ['prompt_chaining', 'router_specialist', 'tool_use']
+    assert metrics == {'step': 'metrics', 'llm_calls': 2, 'prediction_calls': 1}
     evidence(result)
 
 
@@ -47,6 +51,8 @@ def test_concept(predictor):
     result = agent_service.run_agent(AgentRequest(message='¿Qué significa confianza?'), llm)
     assert result.status == 'ok' and result.route == 'concept'
     assert result.prediction is None and not predictor and len(llm.calls) == 2
+    assert next(e for e in result.trace if e['step'] == 'metrics')['llm_calls'] == 2
+    assert next(e['executed'] for e in result.trace if e['step'] == 'patterns') == ['prompt_chaining', 'router_specialist']
     evidence(result)
 
 

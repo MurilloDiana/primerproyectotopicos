@@ -25,7 +25,7 @@ flowchart TD
 - **Router y especialistas:** agent_service.py usa la salida JSON del LLM para elegir una de cuatro rutas permitidas. La aplicación controla argumentos y herramientas.
 - **Prompt Chaining:** el segundo prompt recibe la decisión y el resultado del clasificador; en la ruta conceptual recibe la decisión sin predicción. Las rutas incompleta y fuera de alcance no necesitan segunda llamada.
 - Máximo dos llamadas LLM y una predicción por solicitud. Sin reintentos automáticos. Timeout de conexión y lectura. Validación de longitud y de citas extraídas. El LLM no tiene acceso a ejecución de comandos ni herramientas arbitrarias. La respuesta estructurada de predicción se conserva incluso si falla la redacción.
-- Registro JSON en la respuesta y mediante logging: ID, ruta, fases, herramienta, resultado, clase del error. No se registran credenciales ni texto original; guardar el cuerpo de solicitud por separado para reproducir cada caso. No introducir datos personales. Un proveedor remoto recibe la solicitud y la predicción; por defecto se usa un servicio local.
+- Registro JSON en la respuesta y mediante logging: ID, ruta, fases, herramienta, resultado, clase del error, patrones ejecutados y conteos de llamadas LLM/predicción. No se registran credenciales ni texto original. El backend configura logging INFO por defecto; `AGENT_LOG_LEVEL` permite ajustar el nivel.
 
 ## Instalación
 
@@ -60,20 +60,23 @@ Ejecutar desde la raíz; si el entorno no resuelve app, establecer PYTHONPATH=ba
 
 | Caso | Entrada | Esperado | Observado en ejecución real | Registro |
 |---|---|---|---|---|
-| 1 | Analiza: El producto llegó roto. | analyze, herramienta real, puntuación y recomendación | Pendiente | Guardar JSON |
-| 2 | ¿Qué significa confianza? | concept, sin predicción | Pendiente | Guardar JSON |
-| 3 | Quiero analizar una reseña | clarify, pedir texto | Pendiente | Guardar JSON |
-| 4 | ¿Cuál es el clima? | out_of_scope, sin herramienta | Pendiente | Guardar JSON |
-| 5 | Analiza / Llegó roto; clasificador no disponible | prediction_error, sin estrellas | Pendiente | Guardar JSON |
+| 1 | Analiza: El producto llegó roto. | analyze, herramienta real, puntuación y recomendación | Observado con LLM local y modelo legacy; coincide con `/predict` | JSON del runner |
+| 2 | ¿Qué significa confianza? | concept, sin predicción | Observado con LLM local | JSON del runner |
+| 3 | Quiero analizar una reseña | clarify, pedir texto | Observado con LLM local | JSON del runner |
+| 4 | ¿Cuál es el clima? | out_of_scope, sin herramienta | Observado con LLM local | JSON del runner |
+| 5 | Analiza / Llegó roto; clasificador no disponible | prediction_error, sin estrellas | Cubierto unitariamente con clasificador simulado | `EVIDENCIA_UNITARIA.txt` |
 
-Ejecución unitaria aislada realizada durante la preparación: 9 aprobadas, 1 omitida. Ver EVIDENCIA_UNITARIA.txt con las trazas observadas de los cinco escenarios usando dobles. La integración con el pipeline y LLM reales y la compilación de React no se han verificado en este entorno.
+`python scripts/run_agent_evidence.py` ejecuta los cuatro escenarios contra un backend activo, exige que el clasificador esté cargado y guarda respuestas JSON observadas en `artifacts/agent-evidence/` (ignorado por Git; permisos privados en sistemas POSIX). La ejecución observada en esta revisión se guardó allí: Ollama local respondió a los casos, `/health` reportó `model_loaded=true` y `model_version=legacy`, y la predicción del agente coincidió con `/api/v1/predict`. Si el backend/LLM no responde o el clasificador no cargó, termina con error y no crea archivo. No usar la salida unitaria en `EVIDENCIA_UNITARIA.txt` como prueba de LLM real: contiene dobles.
 
-Para el caso 5 usar un entorno de pruebas aislado con model_service.is_model_loaded simulado a False (la prueba automatizada ya lo hace); no eliminar el artefacto del repositorio. Registrar entrada, esperado, observado y traza para los cinco casos; no confundir los resultados simulados con evidencia real. Verificar además que la respuesta de /api/v1/predict con el mismo texto coincide con el resultado del agente. Si el modelo no carga, revisar versiones de scikit-learn, recursos NLTK/spaCy y ruta del artefacto original.
+La sección de trazas del panel muestra `router_specialist`, `tool_use` y `prompt_chaining`, junto con contadores por ejecución; el botón **Exportar evidencia JSON** descarga solicitud y respuesta observadas. Los botones de ejemplo cargan entradas de análisis, consulta conceptual y aclaración.
+
+El error de predicción se verifica con la prueba unitaria aislada que simula el clasificador no disponible; no eliminar el artefacto para provocar el fallo. No confundir ese resultado simulado con evidencia real. Si el modelo no carga, revisar versiones de scikit-learn, recursos NLTK/spaCy y ruta del artefacto original.
 
 ## Defensa (máximo 2 minutos, incluidas preguntas)
 
 - 20 s: problema y reutilización del clasificador del primer parcial.
 - 35 s: ejecutar análisis de reseña y mostrar estrellas reales y traza (Tool Use).
+- Mostrar la línea de patrones ejecutados y los contadores; exportar el JSON generado por la ejecución.
 - 20 s: ejecutar consulta conceptual o incompleta para mostrar Router.
 - 15 s: señalar las dos llamadas y el paso del resultado (Prompt Chaining), límites y errores.
 - 30 s: preguntas del docente.
