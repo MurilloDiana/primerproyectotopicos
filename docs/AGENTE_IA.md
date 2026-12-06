@@ -25,7 +25,7 @@ flowchart TD
 - **Router y especialistas:** agent_service.py usa la salida JSON del LLM para elegir una de cuatro rutas permitidas. La aplicación controla argumentos y herramientas.
 - **Prompt Chaining:** el segundo prompt recibe la decisión y el resultado del clasificador; en la ruta conceptual recibe la decisión sin predicción. Las rutas incompleta y fuera de alcance no necesitan segunda llamada.
 - Máximo dos llamadas LLM y una predicción por solicitud. Sin reintentos automáticos. Timeout de conexión y lectura. Validación de longitud y de citas extraídas. El LLM no tiene acceso a ejecución de comandos ni herramientas arbitrarias. La respuesta estructurada de predicción se conserva incluso si falla la redacción.
-- Registro JSON en la respuesta y mediante logging: ID, ruta, fases, herramienta, resultado, clase del error, patrones ejecutados y conteos de llamadas LLM/predicción. No se registran credenciales ni texto original. El backend configura logging INFO por defecto; `AGENT_LOG_LEVEL` permite ajustar el nivel.
+- Registro JSON: ID, fecha, fases, patrones intentados/completados, resultados, errores y duración; logging INFO por defecto y archivo rotativo opcional.
 
 ## Instalación
 
@@ -52,34 +52,50 @@ Abrir la URL de Vite y usar el panel Agente IA de reseñas. API: POST /api/v1/ag
 
 ## Pruebas y evidencias
 
-```bash
-python -m pytest backend/tests/test_agent.py -q -s
+Los casos obligatorios se ejecutan contra el sistema local. En CP-05 se inyecta únicamente el fallo del clasificador en el proceso del runner; el LLM usa su proveedor real. No confundir las pruebas con dobles con las pruebas de integración.
+
+En CMD desde la raíz, con el entorno virtual activo:
+
+```cmd
+set PYTHONPATH=backend;.
+set AGENT_LLM_BASE_URL=http://127.0.0.1:11434/v1
+set AGENT_LLM_MODEL=qwen2.5:7b
+python -m pytest backend/tests/test_agent.py backend/tests/test_agent_llm.py -v
+python -m pytest tests backend/tests -v
+python scripts/run_agent_evidence.py
 ```
 
-Ejecutar desde la raíz; si el entorno no resuelve app, establecer PYTHONPATH=backend (PowerShell: $env:PYTHONPATH="backend"; Linux/macOS: export PYTHONPATH=backend). Las primeras pruebas usan dobles explícitos para LLM y predicción. La prueba de integración compara con el pipeline original cuando está disponible. No sustituye las pruebas manuales con el LLM real.
+Mantener Ollama y FastAPI activos en otras terminales. El frontend se verifica con npm ci, npm run build, npm run lint y npm run dev desde frontend.
 
-| Caso | Entrada | Esperado | Observado en ejecución real | Registro |
+| Caso | Entrada | Esperado | Observado en la versión actual | Registro |
 |---|---|---|---|---|
-| 1 | Analiza: El producto llegó roto. | analyze, herramienta real, puntuación y recomendación | Observado con LLM local y modelo legacy; coincide con `/predict` | JSON del runner |
-| 2 | ¿Qué significa confianza? | concept, sin predicción | Observado con LLM local | JSON del runner |
-| 3 | Quiero analizar una reseña | clarify, pedir texto | Observado con LLM local | JSON del runner |
-| 4 | ¿Cuál es el clima? | out_of_scope, sin herramienta | Observado con LLM local | JSON del runner |
-| 5 | Analiza / Llegó roto; clasificador no disponible | prediction_error, sin estrellas | Cubierto unitariamente con clasificador simulado | `EVIDENCIA_UNITARIA.txt` |
+| CP-01 | Analiza / El producto llegó roto y no funciona. | analyze / ok, predicción idéntica a /predict | Pendiente de ejecutar runner | CP-01.json |
+| CP-02 | ¿Qué significa la confianza del clasificador? | concept / ok, sin herramienta | Pendiente de ejecutar runner | CP-02.json |
+| CP-03 | Quiero analizar una reseña. | clarify / needs_input | Pendiente de ejecutar runner | CP-03.json |
+| CP-04 | ¿Cuál es el clima de hoy? | out_of_scope | Pendiente de ejecutar runner | CP-04.json |
+| CP-05 | Analiza / El producto llegó roto; fallo inyectado | prediction_error, sin puntuación | Pendiente de ejecutar runner | CP-05.json |
 
-`python scripts/run_agent_evidence.py` ejecuta los cuatro escenarios contra un backend activo, exige que el clasificador esté cargado y guarda respuestas JSON observadas en `artifacts/agent-evidence/` (ignorado por Git; permisos privados en sistemas POSIX). La ejecución observada en esta revisión se guardó allí: Ollama local respondió a los casos, `/health` reportó `model_loaded=true` y `model_version=legacy`, y la predicción del agente coincidió con `/api/v1/predict`. Si el backend/LLM no responde o el clasificador no cargó, termina con error y no crea archivo. No usar la salida unitaria en `EVIDENCIA_UNITARIA.txt` como prueba de LLM real: contiene dobles.
+El runner crea un directorio nuevo por ejecución en artifacts/agent-evidence/ con cinco JSON, summary.json y matriz_resultados.md. Verifica rutas, estados, contadores, patrones, trazas y equivalencia con /predict. Conserva resultados fallidos y retorna código 1 cuando algún caso no aprueba. Las respuestas generativas deben revisarse también de forma cualitativa. La evidencia histórica unitaria no corresponde a la versión actual; no sustituye su validación.
 
-La sección de trazas del panel muestra `router_specialist`, `tool_use` y `prompt_chaining`, junto con contadores por ejecución; el botón **Exportar evidencia JSON** descarga solicitud y respuesta observadas. Los botones de ejemplo cargan entradas de análisis, consulta conceptual y aclaración.
+La interfaz muestra patrones completados, intentados y no utilizados, métricas y duración. Exportar evidencia JSON conserva la solicitud ejecutada y la respuesta con el mismo ID. Los botones precargan cinco ejemplos.
 
-El error de predicción se verifica con la prueba unitaria aislada que simula el clasificador no disponible; no eliminar el artefacto para provocar el fallo. No confundir ese resultado simulado con evidencia real. Si el modelo no carga, revisar versiones de scikit-learn, recursos NLTK/spaCy y ruta del artefacto original.
+## Logging y modelo
+
+El backend busca models/final/pipeline.joblib y utiliza models/pipeline.joblib cuando no existe el final. Reiniciar el backend después de entrenar. No es necesario entrenar Qwen: se utiliza como modelo preentrenado.
+
+Los logs incluyen ID, fecha, patrón, duración, resultado de la herramienta, estado y errores. Para guardar los eventos en un archivo rotativo, configurar en CMD antes de iniciar el backend:
+
+```cmd
+set AGENT_LOG_LEVEL=INFO
+set AGENT_LOG_FILE=artifacts/agent.log
+python -m uvicorn app.main:app --app-dir backend --reload
+```
+
+No se guardan prompts ni credenciales en logs. Los JSON de evidencia contienen las entradas y respuestas; utilizar ejemplos sintéticos, revisar antes de compartir y no subir secretos. Los límites son dos llamadas al LLM y una al clasificador.
 
 ## Defensa (máximo 2 minutos, incluidas preguntas)
 
-- 20 s: problema y reutilización del clasificador del primer parcial.
-- 35 s: ejecutar análisis de reseña y mostrar estrellas reales y traza (Tool Use).
-- Mostrar la línea de patrones ejecutados y los contadores; exportar el JSON generado por la ejecución.
-- 20 s: ejecutar consulta conceptual o incompleta para mostrar Router.
-- 15 s: señalar las dos llamadas y el paso del resultado (Prompt Chaining), límites y errores.
-- 30 s: preguntas del docente.
+Consultar [GUION_DEFENSA.md](GUION_DEFENSA.md). Validar previamente todos los servicios, abrir el panel y dejar el modelo LLM precalentado. No afirmar resultados no observados.
 
 ## Declaración de IA y autoría
 
